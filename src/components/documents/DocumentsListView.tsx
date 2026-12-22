@@ -18,6 +18,7 @@ import type { DocumentItem } from '../../types';
 import { DOCUMENT_CATEGORIES } from '../../types';
 import { useAuth } from '../../context/AuthContext';
 import { apiGetDocuments, subscribeToRealtime } from '../../lib/api';
+import { getSignedPdfFilename, triggerSignedPdfDownload } from '../../lib/downloadPdf';
 
 interface DocumentsListViewProps {
   scope: 'mine' | 'completed' | 'drafts' | 'archived';
@@ -244,15 +245,13 @@ export const DocumentsListView: React.FC<DocumentsListViewProps> = ({
                       return (
                         <a
                           href={dlUrl}
-                          download={`${doc.referenceNumber}_Signed.pdf`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          onClick={(e) => e.stopPropagation()}
+                          download={getSignedPdfFilename(doc)}
+                          onClick={(e) => triggerSignedPdfDownload(e, doc, dlUrl)}
                           className="px-3.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 rounded-lg text-xs font-bold border border-emerald-200 flex items-center space-x-1 transition-colors"
                           title={
                             doc.status === 'completed'
-                              ? 'Download Final Completed PDF'
-                              : `Download Latest Signed Version (${signedCount}/${totalCount} signed)`
+                              ? `Download ${getSignedPdfFilename(doc)}`
+                              : `Download ${getSignedPdfFilename(doc)} (${signedCount}/${totalCount} signed)`
                           }
                         >
                           <Download className="w-3.5 h-3.5" />

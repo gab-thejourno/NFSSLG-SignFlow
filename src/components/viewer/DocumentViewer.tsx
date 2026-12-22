@@ -48,6 +48,7 @@ import {
   subscribeToRealtime,
 } from '../../lib/api';
 import { isSignatoryForUser, isFieldForUser } from '../../lib/identity';
+import { getSignedPdfFilename, triggerSignedPdfDownload } from '../../lib/downloadPdf';
 import { processSignatureImageToTransparentPng } from '../../lib/signatureProcessor';
 import { SignatureStudioModal } from '../signatures/SignatureStudioModal';
 
@@ -637,14 +638,13 @@ export const DocumentViewer: React.FC<DocumentViewerProps> = ({
           {(doc.status === 'completed' || doc.signatures.length > 0) && (
             <a
               href={activeFileUrl}
-              download={`${doc.referenceNumber}_Signed.pdf`}
-              target="_blank"
-              rel="noopener noreferrer"
+              download={getSignedPdfFilename(doc)}
+              onClick={(e) => triggerSignedPdfDownload(e, doc, activeFileUrl)}
               className="flex items-center space-x-1 px-2.5 sm:px-3.5 py-1.5 sm:py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-bold shadow-xs transition-colors shrink-0 whitespace-nowrap"
               title={
                 doc.status === 'completed'
-                  ? 'Download Final Completed PDF'
-                  : `Download Latest Signed Version (${signedCount}/${totalCount} signed)`
+                  ? `Download ${getSignedPdfFilename(doc)}`
+                  : `Download ${getSignedPdfFilename(doc)} (${signedCount}/${totalCount} signed)`
               }
             >
               <Download className="w-3.5 h-3.5" />

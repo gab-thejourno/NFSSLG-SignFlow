@@ -18,6 +18,7 @@ import type { DocumentItem } from '../../types';
 import { useAuth } from '../../context/AuthContext';
 import { apiGetDocuments, subscribeToRealtime } from '../../lib/api';
 import { isSignatoryForUser } from '../../lib/identity';
+import { getSignedPdfFilename, triggerSignedPdfDownload } from '../../lib/downloadPdf';
 
 interface DocumentsApprovalViewProps {
   onOpenDocument: (docId: string) => void;
@@ -238,15 +239,13 @@ export const DocumentsApprovalView: React.FC<DocumentsApprovalViewProps> = ({
                       return (
                         <a
                           href={dlUrl}
-                          download={`${doc.referenceNumber}_Signed.pdf`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          onClick={(e) => e.stopPropagation()}
+                          download={getSignedPdfFilename(doc)}
+                          onClick={(e) => triggerSignedPdfDownload(e, doc, dlUrl)}
                           className="px-3 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 rounded-lg text-xs font-bold border border-emerald-200 flex items-center space-x-1 transition-colors"
                           title={
                             doc.status === 'completed'
-                              ? 'Download Final Signed PDF'
-                              : `Download Latest Signed PDF (${signedCount}/${totalCount} signed)`
+                              ? `Download ${getSignedPdfFilename(doc)}`
+                              : `Download ${getSignedPdfFilename(doc)} (${signedCount}/${totalCount} signed)`
                           }
                         >
                           <Download className="w-3.5 h-3.5" />
