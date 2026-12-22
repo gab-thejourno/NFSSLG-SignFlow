@@ -352,16 +352,6 @@ export async function finalizeDocumentPdf(
           color: rgb(0.3, 0.45, 0.6),
         });
       }
-
-      // Draw cryptographic verification stamp under signature
-      const stampText = `NFSSLG SignFlow Verified: ${sig.userName} | ${new Date(sig.signedAt).toLocaleDateString()} | ID:${sig.verificationHash.slice(0, 8)}`;
-      targetPage.drawText(stampText, {
-        x: xPt,
-        y: Math.max(8, yPt - 11),
-        size: 6.5,
-        font: helvetica,
-        color: rgb(0.1, 0.35, 0.6),
-      });
     } catch (err) {
       console.error(`Error embedding signature for ${sig.userName}:`, err);
     }

@@ -518,7 +518,6 @@ async function mergeAllSignaturesOntoPdf(
   const basePdfBytes = await basePdfRes.arrayBuffer();
   const pdfDoc = await PDFDocument.load(basePdfBytes);
   const pages = pdfDoc.getPages();
-  const helvetica = await pdfDoc.embedFont(StandardFonts.Helvetica);
 
   // 2. Embed every signature PNG row from public.document_signatures
   for (const sig of signatureRows) {
@@ -583,22 +582,6 @@ async function mergeAllSignaturesOntoPdf(
       width: finalWidth,
       height: finalHeight,
     });
-
-    const signerLabel = sig.signer_name || 'Verified Signatory';
-    const signedDate = sig.signed_at
-      ? new Date(sig.signed_at).toLocaleDateString()
-      : new Date().toLocaleDateString();
-
-    targetPage.drawText(
-      sanitizeWinAnsi(`Signed: ${signerLabel} | ${signedDate}`),
-      {
-        x: xPt,
-        y: Math.max(8, yPt - 10),
-        size: 6.5,
-        font: helvetica,
-        color: rgb(0.1, 0.35, 0.6),
-      }
-    );
   }
 
   // 3. Export merged PDF bytes

@@ -520,17 +520,6 @@ async function finalizeBrowserPdf(
           color: rgb(0.06, 0.16, 0.26),
         });
       }
-
-      const stampText = sanitizeWinAnsi(
-        `NFSSLG SignFlow Verified: ${sig.userName} | ${new Date(sig.signedAt).toLocaleDateString()} | ID:${sig.verificationHash.slice(0, 8)}`
-      );
-      targetPage.drawText(stampText, {
-        x: xPt,
-        y: Math.max(8, yPt - 11),
-        size: 6.5,
-        font: helvetica,
-        color: rgb(0.1, 0.35, 0.6),
-      });
     } catch {}
   }
 
