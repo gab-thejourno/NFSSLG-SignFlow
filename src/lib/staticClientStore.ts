@@ -9,11 +9,29 @@ import type {
   SignatureRecord,
   DocumentSignatory,
 } from '../types';
+import { resolveNfsslgEmail } from './identity';
 
 const DB_STORAGE_KEY = 'nfsslg_signflow_static_db_v1';
 const PDF_IDB_NAME = 'nfsslg_signflow_pdfs_v1';
 const PDF_STORE_NAME = 'pdfs';
 const TOKEN_KEY = 'signflow_auth_token';
+
+const memoryStorage = new Map<string, string>();
+function safeGetStorage(key: string): string | null {
+  try {
+    return localStorage.getItem(key) ?? memoryStorage.get(key) ?? null;
+  } catch {
+    return memoryStorage.get(key) ?? null;
+  }
+}
+function safeSetStorage(key: string, value: string): void {
+  memoryStorage.set(key, value);
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Fallback already stored in memory
+  }
+}
 
 interface StoredUser extends User {
   password: string;
@@ -757,7 +775,7 @@ function buildInitialStaticDb(): StaticDbSchema {
 
 function loadStaticDb(): StaticDbSchema {
   try {
-    const raw = localStorage.getItem(DB_STORAGE_KEY);
+    const raw = safeGetStorage(DB_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as StaticDbSchema;
       if (parsed && Array.isArray(parsed.users) && parsed.users.length > 0) {
@@ -794,11 +812,7 @@ function loadStaticDb(): StaticDbSchema {
 }
 
 function saveStaticDb(data: StaticDbSchema) {
-  try {
-    localStorage.setItem(DB_STORAGE_KEY, JSON.stringify(data));
-  } catch (err) {
-    console.warn('Could not persist static DB to localStorage:', err);
-  }
+  safeSetStorage(DB_STORAGE_KEY, JSON.stringify(data));
 }
 
 function sanitizeUser(u: StoredUser): User {
@@ -808,52 +822,31 @@ function sanitizeUser(u: StoredUser): User {
 
 function matchUserByIdentifier(users: StoredUser[], identifier: string): StoredUser | undefined {
   if (!identifier) return undefined;
-  const raw = identifier.trim().toLowerCase();
+  const raw = identifier.trim().replace(/^@+/, '').toLowerCase();
   const clean = raw.replace(/[\s_\-\.]+/g, '');
+  if (!clean) return undefined;
+
+  const resolvedEmail = resolveNfsslgEmail(raw);
+  if (resolvedEmail) {
+    const byEmail = users.find((u) => u.email.toLowerCase() === resolvedEmail);
+    if (byEmail) return byEmail;
+  }
 
   return users.find((u) => {
     const uEmail = u.email.toLowerCase();
     const uUsername = u.username.toLowerCase();
     const uCleanUsername = uUsername.replace(/[\s_\-\.]+/g, '');
-    const uCleanName = u.fullName.toLowerCase().replace(/[\s_\-\.]+/g, '');
-
-    if (
-      clean === 'nfsslgyfd' ||
-      clean === 'yfd' ||
-      clean === 'centraloffice' ||
-      clean === 'central' ||
-      clean === 'co' ||
-      clean === 'secretariat' ||
-      clean === 'admin'
-    ) {
-      return uUsername === 'nfsslg-yfd';
-    }
-
-    if (clean === 'nfsslgncr' || clean === 'ncr') return uUsername === 'nfsslg-ncr';
-    if (clean === 'nfsslgcar' || clean === 'car') return uUsername === 'nfsslg-car';
-    if (clean === 'nfsslgnir' || clean === 'nir') return uUsername === 'nfsslg-nir';
-    if (clean === 'nfsslgbarmm' || clean === 'barmm') return uUsername === 'nfsslg-barmm';
-    if (clean === 'nfsslgr4a' || clean === 'r4a' || clean === 'region4a' || clean === 'calabarzon') return uUsername === 'nfsslg-r4a';
-    if (clean === 'nfsslgr4b' || clean === 'r4b' || clean === 'region4b' || clean === 'mimaropa') return uUsername === 'nfsslg-r4b';
-
-    const rMatch = clean.match(/^(?:nfsslg)?(?:r|region)(\d{1,2})$/);
-    if (rMatch) {
-      const num = rMatch[1];
-      if (uUsername === `nfsslg-r${num}`) return true;
-    }
-
     return (
       uEmail === raw ||
       uUsername === raw ||
       uCleanUsername === clean ||
-      uCleanName.includes(clean) ||
       uEmail.split('@')[0] === raw
     );
   });
 }
 
 function getCurrentStaticUser(db: StaticDbSchema): StoredUser | undefined {
-  const token = localStorage.getItem(TOKEN_KEY);
+  const token = safeGetStorage(TOKEN_KEY);
   if (!token) return undefined;
   return db.users.find((u) => u.id === token) || matchUserByIdentifier(db.users, token);
 }
@@ -892,7 +885,7 @@ export const staticApi = {
     if (user.status === 'disabled') {
       throw new Error('Your account has been deactivated.');
     }
-    localStorage.setItem(TOKEN_KEY, user.id);
+    safeSetStorage(TOKEN_KEY, user.id);
     return { user: sanitizeUser(user), token: user.id };
   },
 
@@ -949,7 +942,7 @@ export const staticApi = {
     const db = loadStaticDb();
     const user = db.users.find((u) => u.id === userId);
     if (!user) throw new Error('User not found');
-    localStorage.setItem(TOKEN_KEY, user.id);
+    safeSetStorage(TOKEN_KEY, user.id);
     return { user: sanitizeUser(user), token: user.id };
   },
 

@@ -15,7 +15,7 @@ import {
   processSignatureImageToTransparentPng,
   imageSourceToPngBlob,
 } from './signatureProcessor';
-import { isSignatoryForUser, isFieldForUser } from './identity';
+import { isSignatoryForUser, isFieldForUser, resolveNfsslgEmail } from './identity';
 
 // ==================== LOCAL EVENT BUS FOR IMMEDIATE UI SYNC ====================
 type RealtimeListener = (event: any) => void;
@@ -104,30 +104,7 @@ const NFSSLG_ACCOUNT_MAP: Record<
 };
 
 function resolveIdentifierToEmail(identifier: string): string {
-  const raw = (identifier || '').trim().toLowerCase();
-  if (!raw) return '';
-  if (raw.includes('@')) return raw;
-
-  const clean = raw.replace(/[\s_\-\.]+/g, '');
-  if (['nfsslgyfd', 'yfd', 'centraloffice', 'central', 'co', 'secretariat', 'admin'].includes(clean)) {
-    return 'centraloffice@signflow.gov.ph';
-  }
-  if (['nfsslgncr', 'ncr'].includes(clean)) return 'ncr@signflow.gov.ph';
-  if (['nfsslgcar', 'car'].includes(clean)) return 'car@signflow.gov.ph';
-  if (['nfsslgnir', 'nir'].includes(clean)) return 'nir@signflow.gov.ph';
-  if (['nfsslgbarmm', 'barmm'].includes(clean)) return 'barmm@signflow.gov.ph';
-  if (['nfsslgr4a', 'r4a', 'region4a', 'calabarzon'].includes(clean)) return 'region4a@signflow.gov.ph';
-  if (['nfsslgr4b', 'r4b', 'region4b', 'mimaropa'].includes(clean)) return 'region4b@signflow.gov.ph';
-
-  const rMatch = clean.match(/^(?:nfsslg)?(?:r|region)(\d{1,2})$/);
-  if (rMatch) {
-    const num = Number(rMatch[1]);
-    if (num >= 1 && num <= 13) {
-      return `region${num}@signflow.gov.ph`;
-    }
-  }
-
-  return '';
+  return resolveNfsslgEmail(identifier);
 }
 
 function mapSupabaseUser(authUser: SupabaseAuthUser, profile?: any): User {
@@ -662,6 +639,10 @@ export const supabaseApi = {
     return isSupabaseConfigured;
   },
 
+  async getProfileForAuthUser(authUser: SupabaseAuthUser): Promise<User> {
+    return fetchOrSyncProfile(authUser);
+  },
+
   async login(identifier: string, password: string): Promise<{ user: User; token: string }> {
     const client = requireSupabase();
     const resolvedEmail = resolveIdentifierToEmail(identifier);
@@ -679,10 +660,34 @@ export const supabaseApi = {
       return { user, token: data.session.access_token };
     }
 
+    const errMsg = String(error?.message || '').toLowerCase();
+
+    if (errMsg.includes('failed to fetch') || errMsg.includes('network')) {
+      throw new Error(
+        'Cannot reach the authentication server. Please verify your internet connection and that your Supabase project is active (not paused).'
+      );
+    }
+
+    if (errMsg.includes('database error querying schema')) {
+      throw new Error(
+        'Account records in Supabase are missing required auth fields. Please run the updated supabase/schema.sql (Section 5) in your Supabase SQL Editor.'
+      );
+    }
+
+    if (errMsg.includes('email not confirmed')) {
+      throw new Error(
+        'This account is not yet confirmed in Supabase. Please run supabase/schema.sql (Section 5) in your Supabase SQL Editor to confirm all 19 NFSSLG accounts.'
+      );
+    }
+
     // If signInWithPassword failed ONLY for one of the 19 pre-authorized NFSSLG accounts using the default password,
     // initialize that pre-authorized account via Supabase Auth if not yet seeded in SQL.
     const preset = NFSSLG_ACCOUNT_MAP[resolvedEmail];
-    if (preset && password === 'adminpassword') {
+    if (
+      preset &&
+      password === 'adminpassword' &&
+      (errMsg.includes('invalid login credentials') || errMsg.includes('invalid credentials'))
+    ) {
       const { data: provisionData, error: provisionErr } = await client.auth.signUp({
         email: resolvedEmail,
         password: 'adminpassword',
@@ -711,12 +716,17 @@ export const supabaseApi = {
       }
       if (provMsg.includes('signups not allowed') || provMsg.includes('not allowed')) {
         throw new Error(
-          'NFSSLG accounts have not been seeded in Supabase yet. Run supabase/schema.sql (Section 5) in your Supabase SQL Editor.'
+          'NFSSLG accounts have not been seeded in Supabase yet, or the password was changed. Run supabase/schema.sql (Section 5) in your Supabase SQL Editor.'
         );
       }
       if (provMsg.includes('already registered')) {
         throw new Error(
-          'Invalid password, or this Supabase account was seeded without email confirmation/tokens. Re-run supabase/schema.sql (Section 5) in your Supabase SQL Editor.'
+          'Invalid password, or this Supabase account was seeded without required auth confirmation/tokens. Re-run supabase/schema.sql (Section 5) in your Supabase SQL Editor.'
+        );
+      }
+      if (provMsg.includes('database error')) {
+        throw new Error(
+          'Supabase database setup is incomplete. Re-run supabase/schema.sql (Sections 1 and 5) in your Supabase SQL Editor.'
         );
       }
     }

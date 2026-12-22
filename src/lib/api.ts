@@ -14,16 +14,26 @@ import { processSignatureImageToTransparentPng } from './signatureProcessor';
 export { isSupabaseConfigured };
 
 const TOKEN_KEY = 'signflow_auth_token';
+let memoryTokenFallback: string | null = null;
 
 export function getStoredToken(): string | null {
-  return localStorage.getItem(TOKEN_KEY);
+  try {
+    return localStorage.getItem(TOKEN_KEY) ?? memoryTokenFallback;
+  } catch {
+    return memoryTokenFallback;
+  }
 }
 
 export function setStoredToken(token: string | null) {
-  if (token) {
-    localStorage.setItem(TOKEN_KEY, token);
-  } else {
-    localStorage.removeItem(TOKEN_KEY);
+  memoryTokenFallback = token;
+  try {
+    if (token) {
+      localStorage.setItem(TOKEN_KEY, token);
+    } else {
+      localStorage.removeItem(TOKEN_KEY);
+    }
+  } catch {
+    // Fallback already stored in memory
   }
 }
 

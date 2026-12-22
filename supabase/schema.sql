@@ -227,7 +227,7 @@ begin
       ('region13@signflow.gov.ph', 'nfsslg-r13', 'RFSSLG President - Region 13 (Caraga Administrative Region)', 'Regional Federation of SSLG - Region 13 (Caraga Administrative Region)', 'RFSSLG President', 'user')
     ) as t(email, username, full_name, department, position, role)
   loop
-    select id into existing_uid from auth.users where email = acct.email limit 1;
+    select id into existing_uid from auth.users where lower(email) = lower(acct.email) limit 1;
 
     if existing_uid is null then
       new_uid := gen_random_uuid();
@@ -241,7 +241,7 @@ begin
         new_uid,
         'authenticated',
         'authenticated',
-        acct.email,
+        lower(acct.email),
         crypt('adminpassword', gen_salt('bf', 10)),
         now(),
         now(),
@@ -262,33 +262,20 @@ begin
         '',
         ''
       );
-
-      insert into auth.identities (
-        id, user_id, identity_data, provider, provider_id, last_sign_in_at, created_at, updated_at
-      ) values (
-        gen_random_uuid(),
-        new_uid,
-        jsonb_build_object('sub', new_uid::text, 'email', acct.email, 'email_verified', true),
-        'email',
-        new_uid::text,
-        now(),
-        now(),
-        now()
-      );
-
-      insert into public.profiles (id, email, full_name, username, department, position, role, status)
-      values (new_uid, acct.email, acct.full_name, acct.username, acct.department, acct.position, acct.role, 'active')
-      on conflict (id) do update
-      set username = acct.username,
-          full_name = acct.full_name,
-          department = acct.department,
-          position = acct.position,
-          role = acct.role,
-          status = 'active';
+      existing_uid := new_uid;
     else
-      -- Repair missing GoTrue string defaults or unconfirmed state if inserted earlier
+      -- Repair missing GoTrue string defaults, role/aud, soft-delete/ban, or unconfirmed state
       update auth.users
-      set email_confirmed_at = coalesce(email_confirmed_at, now()),
+      set instance_id = coalesce(instance_id, '00000000-0000-0000-0000-000000000000'),
+          aud = 'authenticated',
+          role = 'authenticated',
+          email = lower(acct.email),
+          encrypted_password = case
+            when encrypted_password is null or encrypted_password = ''
+              then crypt('adminpassword', gen_salt('bf', 10))
+            else encrypted_password
+          end,
+          email_confirmed_at = coalesce(email_confirmed_at, now()),
           confirmation_token = coalesce(confirmation_token, ''),
           recovery_token = coalesce(recovery_token, ''),
           email_change = coalesce(email_change, ''),
@@ -301,38 +288,76 @@ begin
             'position', acct.position,
             'role', acct.role,
             'status', 'active'
-          )
+          ),
+          updated_at = now()
       where id = existing_uid;
-
-      if not exists (select 1 from auth.identities where user_id = existing_uid and provider = 'email') then
-        insert into auth.identities (
-          id, user_id, identity_data, provider, provider_id, last_sign_in_at, created_at, updated_at
-        ) values (
-          gen_random_uuid(),
-          existing_uid,
-          jsonb_build_object('sub', existing_uid::text, 'email', acct.email, 'email_verified', true),
-          'email',
-          existing_uid::text,
-          now(),
-          now(),
-          now()
-        );
-      end if;
-
-      insert into public.profiles (id, email, full_name, username, department, position, role, status)
-      values (existing_uid, acct.email, acct.full_name, acct.username, acct.department, acct.position, acct.role, 'active')
-      on conflict (id) do update
-      set username = acct.username,
-          full_name = acct.full_name,
-          department = acct.department,
-          position = acct.position,
-          role = acct.role,
-          status = 'active';
     end if;
+
+    -- Safely repair optional newer GoTrue columns if they exist in this Supabase version
+    if exists (select 1 from information_schema.columns where table_schema = 'auth' and table_name = 'users' and column_name = 'email_change_token_current') then
+      execute 'update auth.users set email_change_token_current = coalesce(email_change_token_current, '''') where id = $1' using existing_uid;
+    end if;
+    if exists (select 1 from information_schema.columns where table_schema = 'auth' and table_name = 'users' and column_name = 'email_change_confirm_status') then
+      execute 'update auth.users set email_change_confirm_status = coalesce(email_change_confirm_status, 0) where id = $1' using existing_uid;
+    end if;
+    if exists (select 1 from information_schema.columns where table_schema = 'auth' and table_name = 'users' and column_name = 'reauthentication_token') then
+      execute 'update auth.users set reauthentication_token = coalesce(reauthentication_token, '''') where id = $1' using existing_uid;
+    end if;
+    if exists (select 1 from information_schema.columns where table_schema = 'auth' and table_name = 'users' and column_name = 'phone_change') then
+      execute 'update auth.users set phone_change = coalesce(phone_change, '''') where id = $1' using existing_uid;
+    end if;
+    if exists (select 1 from information_schema.columns where table_schema = 'auth' and table_name = 'users' and column_name = 'phone_change_token') then
+      execute 'update auth.users set phone_change_token = coalesce(phone_change_token, '''') where id = $1' using existing_uid;
+    end if;
+    if exists (select 1 from information_schema.columns where table_schema = 'auth' and table_name = 'users' and column_name = 'is_sso_user') then
+      execute 'update auth.users set is_sso_user = coalesce(is_sso_user, false) where id = $1' using existing_uid;
+    end if;
+    if exists (select 1 from information_schema.columns where table_schema = 'auth' and table_name = 'users' and column_name = 'is_anonymous') then
+      execute 'update auth.users set is_anonymous = coalesce(is_anonymous, false) where id = $1' using existing_uid;
+    end if;
+    if exists (select 1 from information_schema.columns where table_schema = 'auth' and table_name = 'users' and column_name = 'banned_until') then
+      execute 'update auth.users set banned_until = null where id = $1' using existing_uid;
+    end if;
+    if exists (select 1 from information_schema.columns where table_schema = 'auth' and table_name = 'users' and column_name = 'deleted_at') then
+      execute 'update auth.users set deleted_at = null where id = $1' using existing_uid;
+    end if;
+
+    -- Ensure valid email identity record exists
+    if not exists (select 1 from auth.identities where user_id = existing_uid and provider = 'email') then
+      insert into auth.identities (
+        id, user_id, identity_data, provider, provider_id, last_sign_in_at, created_at, updated_at
+      ) values (
+        gen_random_uuid(),
+        existing_uid,
+        jsonb_build_object('sub', existing_uid::text, 'email', lower(acct.email), 'email_verified', true),
+        'email',
+        existing_uid::text,
+        now(),
+        now(),
+        now()
+      );
+    else
+      update auth.identities
+      set provider_id = coalesce(provider_id, existing_uid::text),
+          identity_data = coalesce(identity_data, '{}'::jsonb) || jsonb_build_object('sub', existing_uid::text, 'email', lower(acct.email), 'email_verified', true),
+          updated_at = now()
+      where user_id = existing_uid and provider = 'email';
+    end if;
+
+    -- Sync profile row
+    insert into public.profiles (id, email, full_name, username, department, position, role, status)
+    values (existing_uid, lower(acct.email), acct.full_name, acct.username, acct.department, acct.position, acct.role, 'active')
+    on conflict (id) do update
+    set email = lower(acct.email),
+        username = acct.username,
+        full_name = acct.full_name,
+        department = acct.department,
+        position = acct.position,
+        role = acct.role,
+        status = 'active',
+        updated_at = now();
   end loop;
 end $$;
 
 -- Optional: Run the line below ONLY if you ever want to reset all 19 NFSSLG passwords back to 'adminpassword':
--- update auth.users set encrypted_password = extensions.crypt('adminpassword', extensions.gen_salt('bf', 10)) where email like '%@signflow.gov.ph';
-
-
+-- update auth.users set encrypted_password = extensions.crypt('adminpassword', extensions.gen_salt('bf', 10)) where lower(email) like '%@signflow.gov.ph';

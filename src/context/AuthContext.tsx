@@ -34,17 +34,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [loading, setLoading] = useState(true);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
 
-  const fetchCurrentUser = async () => {
-    try {
-      const data = await apiGetMe();
-      setUser(data.user);
-    } catch {
-      setUser(null);
-    } finally {
-      setLoading(false);
-    }
-  };
-
   const loadNotifications = async () => {
     if (!user) return;
     try {
@@ -56,24 +45,55 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   useEffect(() => {
-    fetchCurrentUser();
+    let mounted = true;
 
-    if (!isSupabaseConfigured || !supabase) return;
+    const loadInitial = async () => {
+      try {
+        const data = await apiGetMe();
+        if (mounted) setUser(data.user);
+      } catch {
+        if (mounted) setUser(null);
+      } finally {
+        if (mounted) setLoading(false);
+      }
+    };
+
+    loadInitial();
+
+    if (!isSupabaseConfigured || !supabase) {
+      return () => {
+        mounted = false;
+      };
+    }
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (session?.user) {
-        apiGetMe()
-          .then((res) => setUser(res.user))
-          .catch(() => setUser(null));
-      } else {
+    } = supabase.auth.onAuthStateChange((event, session) => {
+      if (!mounted) return;
+      if (event === 'SIGNED_OUT') {
         setUser(null);
         setNotifications([]);
+        return;
+      }
+      if (session?.user) {
+        // Defer outside GoTrue's internal auth lock to prevent deadlocks in supabase-js v2
+        const authUser = session.user;
+        window.setTimeout(() => {
+          if (!mounted) return;
+          import('../lib/supabaseApi')
+            .then(({ supabaseApi }) => supabaseApi.getProfileForAuthUser(authUser))
+            .then((profileUser) => {
+              if (mounted) setUser(profileUser);
+            })
+            .catch(() => {
+              // Keep existing user state on transient profile fetch failure
+            });
+        }, 0);
       }
     });
 
     return () => {
+      mounted = false;
       subscription.unsubscribe();
     };
   }, []);
