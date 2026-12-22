@@ -17,9 +17,11 @@ import {
 } from './signatureProcessor';
 import { isSignatoryForUser, isFieldForUser, resolveNfsslgEmail } from './identity';
 
-// ==================== LOCAL EVENT BUS FOR IMMEDIATE UI SYNC ====================
+// ==================== LOCAL EVENT BUS & SHARED REALTIME CHANNEL ====================
 type RealtimeListener = (event: any) => void;
 const uiListeners = new Set<RealtimeListener>();
+let sharedRealtimeChannel: any = null;
+let realtimeChannelSeq = 0;
 
 function emitUiEvent(event: any) {
   uiListeners.forEach((fn) => {
@@ -29,6 +31,49 @@ function emitUiEvent(event: any) {
       // ignore
     }
   });
+}
+
+function ensureSharedRealtimeChannel() {
+  if (sharedRealtimeChannel || !supabase) return;
+  try {
+    const channelName = `signflow-realtime-${++realtimeChannelSeq}-${Math.random().toString(36).slice(2, 8)}`;
+    const channel = supabase
+      .channel(channelName)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'documents' },
+        (payload) => {
+          emitUiEvent({ type: 'DOCUMENT_UPDATED', payload });
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'document_signatures' },
+        (payload: any) => {
+          emitUiEvent({
+            type: 'DOCUMENT_UPDATED',
+            payload: { documentId: payload?.new?.document_id || payload?.old?.document_id },
+          });
+        }
+      );
+
+    sharedRealtimeChannel = channel;
+    channel.subscribe();
+  } catch (err) {
+    console.warn('Supabase realtime subscription skipped:', err);
+    sharedRealtimeChannel = null;
+  }
+}
+
+function teardownSharedRealtimeChannelIfIdle() {
+  if (uiListeners.size > 0 || !sharedRealtimeChannel || !supabase) return;
+  const ch = sharedRealtimeChannel;
+  sharedRealtimeChannel = null;
+  try {
+    supabase.removeChannel(ch);
+  } catch {
+    // ignore
+  }
 }
 
 // ==================== HELPERS ====================
@@ -1725,36 +1770,11 @@ export const supabaseApi = {
 
   subscribeToRealtime(_userId: string | undefined, onEvent: (event: any) => void): () => void {
     uiListeners.add(onEvent);
-
-    let channel: any = null;
-    if (supabase) {
-      channel = supabase
-        .channel(`signflow-realtime-${Date.now()}`)
-        .on(
-          'postgres_changes',
-          { event: '*', schema: 'public', table: 'documents' },
-          (payload) => {
-            onEvent({ type: 'DOCUMENT_UPDATED', payload });
-          }
-        )
-        .on(
-          'postgres_changes',
-          { event: '*', schema: 'public', table: 'document_signatures' },
-          (payload: any) => {
-            onEvent({
-              type: 'DOCUMENT_UPDATED',
-              payload: { documentId: payload?.new?.document_id || payload?.old?.document_id },
-            });
-          }
-        )
-        .subscribe();
-    }
+    ensureSharedRealtimeChannel();
 
     return () => {
       uiListeners.delete(onEvent);
-      if (channel && supabase) {
-        supabase.removeChannel(channel);
-      }
+      teardownSharedRealtimeChannelIfIdle();
     };
   },
 };
