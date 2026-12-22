@@ -73,14 +73,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   // Calculations for stats
   // Pending Signatures: documents where current user is a signatory and their status is pending
   const pendingForMe = documents.filter((d) => {
-    const sig = d.signatories.find((s) => isSignatoryForUser(s, user));
+    const sig = (d.signatories || []).find((s) => isSignatoryForUser(s, user));
     return sig?.status === 'pending' && d.status !== 'completed' && d.status !== 'cancelled';
   }).length;
 
   // Documents awaiting others: initiated by user or where user has signed, but not all have signed
   const awaitingOthers = documents.filter((d) => {
     const isInitiator = d.initiatorId === user?.id;
-    const mySig = d.signatories.find((s) => isSignatoryForUser(s, user));
+    const mySig = (d.signatories || []).find((s) => isSignatoryForUser(s, user));
     const hasSigned = mySig?.status === 'signed';
     return (
       (isInitiator || hasSigned) &&
@@ -96,7 +96,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   // Documents requiring attention
   const urgentDocs = documents
     .filter((d) => {
-      const sig = d.signatories.find((s) => isSignatoryForUser(s, user));
+      const sig = (d.signatories || []).find((s) => isSignatoryForUser(s, user));
       return sig?.status === 'pending' && d.status !== 'completed';
     })
     .slice(0, 3);
@@ -263,8 +263,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           ) : (
             <div className="space-y-3">
               {urgentDocs.map((doc) => {
-                const signedCount = doc.signatories.filter((s) => s.status === 'signed').length;
-                const totalCount = doc.signatories.length;
+                const signedCount = (doc.signatories || []).filter((s) => s.status === 'signed').length;
+                const totalCount = (doc.signatories || []).length;
 
                 return (
                   <div
@@ -370,7 +370,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     }`}
                   />
                   <span className="font-semibold text-slate-700 text-[11px]">
-                    {evt.action.replace(/_/g, ' ')}
+                    {String(evt.action || 'EVENT').replace(/_/g, ' ')}
                   </span>
                 </div>
                 <p className="text-[11px] text-slate-500 line-clamp-1">{evt.details}</p>

@@ -12,6 +12,7 @@ import {
   subscribeToRealtime,
 } from '../lib/api';
 import { supabase, isSupabaseConfigured } from '../lib/supabaseClient';
+import { supabaseApi } from '../lib/supabaseApi';
 
 interface AuthContextType {
   user: User | null;
@@ -66,9 +67,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       };
     }
 
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((event, session) => {
+    const authSubscription = supabase.auth.onAuthStateChange((event, session) => {
       if (!mounted) return;
       if (event === 'SIGNED_OUT') {
         setUser(null);
@@ -80,10 +79,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const authUser = session.user;
         window.setTimeout(() => {
           if (!mounted) return;
-          import('../lib/supabaseApi')
-            .then(({ supabaseApi }) => supabaseApi.getProfileForAuthUser(authUser))
+          supabaseApi
+            .getProfileForAuthUser(authUser)
             .then((profileUser) => {
-              if (mounted) setUser(profileUser);
+              if (mounted && profileUser) setUser(profileUser);
             })
             .catch(() => {
               // Keep existing user state on transient profile fetch failure
@@ -94,7 +93,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     return () => {
       mounted = false;
-      subscription.unsubscribe();
+      authSubscription?.data?.subscription?.unsubscribe();
     };
   }, []);
 
